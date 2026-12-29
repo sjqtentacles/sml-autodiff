@@ -54,7 +54,7 @@ negative sign.*
 
 ## Status
 
-- 31 assertions, green on MLton and Poly/ML (`N passed, 0 failed`), with
+- 60 assertions, green on MLton and Poly/ML (`N passed, 0 failed`), with
   byte-identical output across both.
 - **Dependency-free**: `lib/github.com/sjqtentacles/sml-autodiff/autodiff.{sig,sml}`
   uses nothing beyond the Standard ML Basis Library.

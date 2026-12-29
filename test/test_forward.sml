@@ -132,6 +132,8 @@ struct
                  (1E200, AD.deriv (fn x => D.divide (x, D.const 1E~200)) 1.0)
       val () = checkRel "d/dx x / 1e200 = 1e-200"
                  (1E~200, AD.deriv (fn x => D.divide (x, D.const 1E200)) 1.0)
+      val () = checkRel "d/dx x / 1e-300 at 1e10 = 1e300 (the quotient is infinite)"
+                 (1E300, AD.deriv (fn x => D.divide (x, D.const 1E~300)) 1E10)
       val () = checkApprox "d/dx x^2 / (1 + x) at 2 = 8/9"
                  (8.0 / 9.0,
                   AD.deriv (fn x => D.divide (D.mul (x, x), D.add (D.const 1.0, x))) 2.0)
@@ -155,6 +157,14 @@ struct
                     (fn v => D.add (D.mul (Vector.sub (v, 0), x),
                                     D.add (Vector.sub (v, 1), D.mul (x, x))))
                     (vec [5.0, 7.0])))
+      (* an infinite inner derivative survives the nesting *)
+      fun nested g x = inner (fn _ => AD.deriv g x)
+      val () = Harness.check "nested d/dy ln y at 0 is +inf"
+                 (Real.== (nested D.ln 0.0, Real.posInf))
+      val () = Harness.check "nested d/dy exp y at 1000 is +inf"
+                 (Real.== (nested D.exp 1000.0, Real.posInf))
+      val () = Harness.check "nested d/dy 1/y at 0 is -inf"
+                 (Real.== (nested (fn y => D.divide (D.const 1.0, y)) 0.0, Real.negInf))
       val () = checkApprox "directionalDeriv inside deriv"
                  (6.0,
                   inner (fn x => AD.directionalDeriv

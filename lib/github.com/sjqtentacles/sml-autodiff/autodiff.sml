@@ -42,8 +42,14 @@ struct
     fun mul ({ v = a, d = a' } : t, { v = b, d = b' } : t) =
           { v = a * b, d = a' * b + a * b' }
     fun divide ({ v = a, d = a' } : t, { v = b, d = b' } : t) =
-          (* not (a'b - ab') / b^2: b^2 under/overflows long before b does. *)
-          let val q = a / b in { v = q, d = (a' - q * b') / b } end
+          (* not (a'b - ab') / b^2: b^2 under/overflows long before b does.
+             A constant denominator is separate, since q may be infinite. *)
+          let
+            val q = a / b
+          in
+            { v = q
+            , d = if Real.== (b', 0.0) then a' / b else (a' - q * b') / b }
+          end
     fun neg ({ v, d } : t) = { v = ~v, d = ~d }
 
     fun exp ({ v, d } : t) = let val e = Math.exp v in { v = e, d = d * e } end
@@ -87,28 +93,32 @@ struct
      an enclosing call, the outer perturbation leaks into the inner result.
      The derivative channel is linear in the perturbations, so the leaked part
      is exactly what the function yields with the inner seed set to 0.
-     `isolated minus run` evaluates `run 1.0` (the seed scale) and, only when it
+     `isolated subtract run` evaluates `run 1.0` (the seed scale) and, only when it
      is itself running inside another differentiation, subtracts `run 0.0`.
      `depth` counts the differentiations in progress; it is restored on
-     exceptions and never affects an un-nested call. *)
+     exceptions and never affects an un-nested call.  Where the derivative is
+     infinite, `run 0.0` is inf * 0 = NaN and says nothing about a leak: the
+     first result is kept. *)
   val depth = ref 0
 
-  fun isolated minus run =
+  fun isolated subtract run =
     let
       val outer = !depth
       val () = depth := outer + 1
       val r =
-        (if outer = 0 then run 1.0 else minus (run 1.0, run 0.0))
+        (if outer = 0 then run 1.0 else subtract (run 1.0, run 0.0))
         handle e => (depth := outer; raise e)
     in
       depth := outer; r
     end
 
+  fun minus (a, b) = if Real.isNan b then a else Real.- (a, b)
+
   fun minusVec (a, b) =
     Vector.tabulate
-      (Vector.length a, fn i => Real.- (Vector.sub (a, i), Vector.sub (b, i)))
+      (Vector.length a, fn i => minus (Vector.sub (a, i), Vector.sub (b, i)))
 
-  fun deriv f x = isolated Real.- (fn s => Dual.deriv (f { v = x, d = s }))
+  fun deriv f x = isolated minus (fn s => Dual.deriv (f { v = x, d = s }))
 
   fun directionalDeriv f x dir =
     let
@@ -117,7 +127,7 @@ struct
         Vector.tabulate
           (n, fn j => { v = Vector.sub (x, j), d = s * Vector.sub (dir, j) })
     in
-      isolated Real.- (fn s => Dual.deriv (f (seeded s)))
+      isolated minus (fn s => Dual.deriv (f (seeded s)))
     end
 
   fun grad f x =
@@ -133,7 +143,7 @@ struct
                     { v = Vector.sub (x, j)
                     , d = if i = j then s else 0.0 })
            in
-             isolated Real.- (fn s => Dual.deriv (f (seeded s)))
+             isolated minus (fn s => Dual.deriv (f (seeded s)))
            end)
     end
 
@@ -274,13 +284,14 @@ struct
       let
         fun clear (N { adj, ... }) = adj := Dual.const 0.0
         val () = Vector.app clear inputs
-        val seen = ref ([] : LargeInt.int list)
+        (* nodes are recognised by their adjoint cell: cheaper than by id *)
+        val seen = ref ([] : Dual.t ref list)
         val nodes = ref ([] : node list)
-        fun visit (nd as N { id, parents, ... }) =
-          if List.exists (fn i => i = id) (!seen) then ()
+        fun visit (nd as N { adj, parents, ... }) =
+          if List.exists (fn r => r = adj) (!seen) then ()
           else
             ( clear nd
-            ; seen := id :: !seen
+            ; seen := adj :: !seen
             ; nodes := nd :: !nodes
             ; List.app (fn (_, p) => visit p) parents )
         val () = visit output
