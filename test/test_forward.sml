@@ -11,6 +11,7 @@ structure ForwardTests =
 struct
   open Support
   structure AD = Autodiff
+  structure D = AD.Dual
 
   (* f(x,y) = x^2 * y + sin x ; grad = (2xy + cos x, x^2). *)
   fun f2 v =
@@ -108,6 +109,71 @@ struct
           , vec [ Math.cos 1.3, 1.0 ] ]            (* d(sin x + y) *)
       val () = checkMat "jacobian F(x,y)=(x^2 y, sin x + y)"
                  (jExpect, AD.jacobian field x0)
+
+      val () = Harness.section "forward: constants at singular points"
+
+      val () = checkApprox "d/dx (x + sqrt 0) = 1"
+                 (1.0, AD.deriv (fn x => D.add (x, D.sqrt (D.const 0.0))) 1.0)
+      val () = checkApprox "d/dx (x + 0^0.5) = 1"
+                 (1.0, AD.deriv (fn x => D.add (x, D.pow (D.const 0.0, 0.5))) 1.0)
+      val () = checkApprox "d/dx x^0 at 0 = 0"
+                 (0.0, AD.deriv (fn x => D.pow (x, 0.0)) 0.0)
+      val () = checkApprox "d/dx x^1 at 0 = 1"
+                 (1.0, AD.deriv (fn x => D.pow (x, 1.0)) 0.0)
+      (* the genuinely singular and out-of-domain cases are not hidden *)
+      val () = Harness.check "d/dx sqrt x at 0 is +inf"
+                 (Real.== (AD.deriv D.sqrt 0.0, Real.posInf))
+      val () = Harness.check "sqrt of a negative constant stays NaN"
+                 (Real.isNan (AD.deriv (fn x => D.add (x, D.sqrt (D.const ~1.0))) 1.0))
+
+      val () = Harness.section "forward: quotient with extreme denominators"
+
+      val () = checkRel "d/dx x / 1e-200 = 1e200"
+                 (1E200, AD.deriv (fn x => D.divide (x, D.const 1E~200)) 1.0)
+      val () = checkRel "d/dx x / 1e200 = 1e-200"
+                 (1E~200, AD.deriv (fn x => D.divide (x, D.const 1E200)) 1.0)
+      val () = checkApprox "d/dx x^2 / (1 + x) at 2 = 8/9"
+                 (8.0 / 9.0,
+                  AD.deriv (fn x => D.divide (D.mul (x, x), D.add (D.const 1.0, x))) 2.0)
+
+      val () = Harness.section "forward: nested differentiation"
+
+      (* d/dx [x * (d/dy (x + y) at 1)] = d/dx [x * 1] = 1. *)
+      val () = checkApprox "deriv inside deriv, closing over x"
+                 (1.0,
+                  AD.deriv
+                    (fn x => D.mul (x, D.const (AD.deriv (fn y => D.add (x, y)) 1.0)))
+                    1.0)
+      (* The inner results themselves, with x = 3 seeded: y*x -> x; and
+         (y0*x, y1 + x^2) -> [[x, 0], [0, 1]]. *)
+      fun inner g = let val r = ref (g (D.const 3.0))
+                        val _ = AD.deriv (fn x => (r := g x; x)) 3.0
+                    in !r end
+      val () = checkVec "grad inside deriv"
+                 (vec [3.0, 1.0],
+                  inner (fn x => AD.grad
+                    (fn v => D.add (D.mul (Vector.sub (v, 0), x),
+                                    D.add (Vector.sub (v, 1), D.mul (x, x))))
+                    (vec [5.0, 7.0])))
+      val () = checkApprox "directionalDeriv inside deriv"
+                 (6.0,
+                  inner (fn x => AD.directionalDeriv
+                    (fn v => D.add (x, D.mul (Vector.sub (v, 0), x)))
+                    (vec [5.0]) (vec [2.0])))
+      val () = checkMat "jacobian inside deriv"
+                 (Vector.fromList [vec [3.0, 0.0], vec [0.0, 1.0]],
+                  inner (fn x => AD.jacobian
+                    (fn v => Vector.fromList
+                       [ D.mul (Vector.sub (v, 0), x)
+                       , D.add (Vector.sub (v, 1), D.mul (x, x)) ])
+                    (vec [5.0, 7.0])))
+      (* An exception out of the function leaves later calls un-nested: they
+         evaluate their function exactly once. *)
+      exception Stop
+      val () = (ignore (AD.deriv (fn _ => raise Stop) 1.0)) handle Stop => ()
+      val calls = ref 0
+      val _ = AD.deriv (fn x => (calls := !calls + 1; x)) 1.0
+      val () = Harness.checkInt "one evaluation when not nested" (1, !calls)
     in
       ()
     end

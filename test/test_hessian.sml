@@ -52,6 +52,28 @@ struct
           , vec [ 2.0 * x, 0.0 ] ]
       val () = checkMat "hessian f(x,y)=x^2 y + sin x at (1.1,0.6)"
                  (hExpect, AD.hessian f (vec [1.1, 0.6]))
+
+      val () = Harness.section "hessian: power at 0"
+
+      fun hPow (c, x) =
+        AD.hessian (fn v => AD.Reverse.pow (Vector.sub (v, 0), c)) (vec [x])
+      val () = checkMat "hessian x^1 at 0 = 0" (Vector.fromList [vec [0.0]], hPow (1.0, 0.0))
+      val () = checkMat "hessian x^2 at 0 = 2" (Vector.fromList [vec [2.0]], hPow (2.0, 0.0))
+
+      val () = Harness.section "hessian: nested"
+
+      (* The inner function w*x is linear in w, whatever x is seeded with. *)
+      val innerH = ref (Vector.fromList [vec [9.0]])
+      val _ =
+        AD.hessian
+          (fn v =>
+             let val x = Vector.sub (v, 0)
+             in innerH := AD.hessian (fn w => AD.Reverse.mul (Vector.sub (w, 0), x)) (vec [5.0])
+              ; x
+             end)
+          (vec [2.0])
+      val () = checkMat "hessian inside hessian, closing over x"
+                 (Vector.fromList [vec [0.0]], !innerH)
     in
       ()
     end

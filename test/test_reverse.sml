@@ -81,6 +81,38 @@ struct
             , Math.sin x + 1.0 / (2.0 * Math.sqrt z) ]
       val () = checkVec "gradReverse g vs hand-derived"
                  (gAnalytic, AD.gradReverse gRev z0)
+
+      val () = Harness.section "reverse: singular and extreme points"
+
+      val () = checkVec "grad x^0 at 0 = 0"
+                 (vec [0.0],
+                  AD.gradReverse (fn v => AD.Reverse.pow (Vector.sub (v, 0), 0.0))
+                    (vec [0.0]))
+      val () = checkRel "d/dy 1e200 / y at 1e200 = -1e-200"
+                 (~1E~200,
+                  Vector.sub
+                    (AD.gradReverse
+                       (fn v => AD.Reverse.divide (AD.Reverse.const 1E200, Vector.sub (v, 0)))
+                       (vec [1E200]), 0))
+
+      val () = Harness.section "reverse: nested sweeps do not share adjoints"
+
+      (* d/dx [x * (d/dw (w*x) at 5)], the inner gradient taken as a constant:
+         2 at x = 2. *)
+      fun innerGrad x =
+        Vector.sub (AD.gradReverse (fn w => AD.Reverse.mul (Vector.sub (w, 0), x))
+                      (vec [5.0]), 0)
+      val () = checkVec "gradReverse inside gradReverse"
+                 (vec [2.0],
+                  AD.gradReverse
+                    (fn v => let val x = Vector.sub (v, 0)
+                             in AD.Reverse.mul (x, AD.Reverse.const (innerGrad x)) end)
+                    (vec [2.0]))
+      val () = checkVec "input reached only by the inner sweep has gradient 0"
+                 (vec [0.0],
+                  AD.gradReverse
+                    (fn v => AD.Reverse.const (innerGrad (Vector.sub (v, 0))))
+                    (vec [2.0]))
     in
       ()
     end
