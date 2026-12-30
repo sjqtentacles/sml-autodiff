@@ -27,6 +27,11 @@ struct
   fun checkApproxTol tol name (expected, actual) =
     Harness.check name (approxTol tol (expected, actual))
 
+  (* Relative error, for results far from magnitude 1. *)
+  fun checkRel name (expected, actual) =
+    Harness.check name
+      (Real.abs (actual - expected) <= epsTight * Real.abs expected)
+
   (* Build a real vector from a list. *)
   fun vec xs = Vector.fromList xs
   fun lst v = Vector.foldr (op ::) [] v
